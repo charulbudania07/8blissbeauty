@@ -22,6 +22,7 @@ class _CartLineItemState extends State<CartLineItem> {
     super.initState();
     _qty = widget.lineItem['quantity'] ?? 1;
     _qtyController = TextEditingController(text: _qty.toString());
+
   }
 
   @override
