@@ -10,16 +10,20 @@ class CartModel with ChangeNotifier {
   int get count => _cart == null ? 0 : _cart!['totalQuantity'];
   Map? get cart => _cart;
 
-  Future<void> getCart(BuildContext context) async {
+  Future<void> getCart(BuildContext context, {int retryCount = 0}) async {
+    const int maxRetries = 1; // Avoid infinite loops
     final client = GraphQLProvider.of(context).value;
     final prefs = await SharedPreferences.getInstance();
+
+    // Get cartId from SharedPreferences
     String? cartId = prefs.getString('cart_id');
 
-    // Create a cart if not present
+    // Create cart if not present
     if (cartId == null) {
-      final result = await client.mutate(
-        MutationOptions(
-          document: gql(r'''
+      try {
+        final result = await client.mutate(
+          MutationOptions(
+            document: gql(r'''
             mutation cartCreate {
               cartCreate {
                 cart {
@@ -30,105 +34,110 @@ class CartModel with ChangeNotifier {
               }
             }
           '''),
-        ),
-      );
+          ),
+        );
 
-      if (result.hasException) return;
+        if (result.hasException) {
+          debugPrint('Cart creation failed: ${result.exception.toString()}');
+          return;
+        }
 
-      cartId = result.data?['cartCreate']?['cart']?['id'] ?? '';
-      await prefs.setString('cart_id', cartId!);
+        cartId = result.data?['cartCreate']?['cart']?['id'];
+        if (cartId == null || cartId.isEmpty) {
+          debugPrint('Cart creation returned null id');
+          return;
+        }
+
+        await prefs.setString('cart_id', cartId);
+      } catch (e) {
+        debugPrint('Exception during cart creation: $e');
+        return;
+      }
     }
 
-    print(cartId);
     // Fetch cart
-    final result = await client.query(
-      QueryOptions(
-        document: gql(r"""
-      query cart($cartId: ID!) {
-        cart(id: $cartId) {
-          id
-          createdAt
-          updatedAt
-          totalQuantity
-          cost {
-            subtotalAmount {
-              amount
-              currencyCode
-            }
-          }
-          lines(first: 50) {
-            edges {
-              node {
-                id
-                quantity
-                cost {
-                  amountPerQuantity {
-                    amount
-                    currencyCode
-                  }
+    try {
+      final result = await client.query(
+        QueryOptions(
+          document: gql(r"""
+          query cart($cartId: ID!) {
+            cart(id: $cartId) {
+              id
+              createdAt
+              updatedAt
+              totalQuantity
+              cost {
+                subtotalAmount {
+                  amount
+                  currencyCode
                 }
-                merchandise {
-                  ... on ProductVariant {
+              }
+              lines(first: 50) {
+                edges {
+                  node {
                     id
-                    title
-                    image {
-                      transformedSrc(maxWidth: 480, maxHeight: 480, crop: CENTER)
-                      altText
+                    quantity
+                    cost {
+                      amountPerQuantity {
+                        amount
+                        currencyCode
+                      }
                     }
-                    metafield(namespace: "freegift", key: "minAmount") {
-                      value
-                    }
-                    product {
-                      id
-                      title
-                      handle
-                      tags
+                    merchandise {
+                      ... on ProductVariant {
+                        id
+                        title
+                        image {
+                          transformedSrc(maxWidth: 480, maxHeight: 480, crop: CENTER)
+                          altText
+                        }
+                        metafield(namespace: "freegift", key: "minAmount") {
+                          value
+                        }
+                        product {
+                          id
+                          title
+                          handle
+                          tags
+                        }
+                      }
                     }
                   }
                 }
               }
+              checkoutUrl
             }
           }
-          checkoutUrl
-        }
-      }
-    """),
-        variables: {'cartId': cartId},
-        fetchPolicy: FetchPolicy.networkOnly,   // 👈 force network to avoid cache miss
-        errorPolicy: ErrorPolicy.all,
-      ),
-    );
+        """),
+          variables: {'cartId': cartId},
+          fetchPolicy: FetchPolicy.networkOnly, // always network to avoid cache miss
+          errorPolicy: ErrorPolicy.all,
+        ),
+      );
 
-    if (result.hasException) {
-      final msg = result.exception.toString();
-      final isNotFound = msg.contains('cart') && msg.contains('not') && msg.contains('found');
+      // Handle exceptions
+      if (result.hasException) return;
 
-      if (isNotFound) {
+      final cartData = result.data?['cart'];
+
+      if (cartData == null && retryCount < maxRetries) {
         await prefs.remove('cart_id');
         if (context.mounted) {
-          await getCart(context); // recreate cart
+          await getCart(context, retryCount: retryCount + 1);
         }
-      } else {
-        debugPrint('getCart error (keeping cart): $msg');
+        return;
       }
-      return;
-    }
 
-    final cartData = result.data?['cart'];
-    if (cartData == null) {
-      await prefs.remove('cart_id');
-      if (context.mounted) {
-        await getCart(context);
-      }
-      return;
+      // Save cart data and notify listeners
+      _cart = cartData;
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Exception while fetching cart: $e');
     }
-
-    _cart = cartData;
-    notifyListeners();
   }
 
+
   Future<void> cartLinesAdd(BuildContext context, List<Map> lines) async {
-    print("liens$lines");
     final client = GraphQLProvider.of(context).value;
 
     // Create cart if missing
@@ -197,6 +206,7 @@ class CartModel with ChangeNotifier {
           }
         '''),
         variables: { 'cartId': _cart!['id'], 'lines': lines },
+        fetchPolicy: FetchPolicy.networkOnly, // always network to avoid cache miss
       ),
     );
 
@@ -257,6 +267,7 @@ class CartModel with ChangeNotifier {
           'cartId': _cart!['id'],
           'lines': [{ 'id': lineItemId, 'quantity': quantity }],
         },
+        fetchPolicy: FetchPolicy.networkOnly, // always network to avoid cache miss
       ),
     );
 
@@ -312,6 +323,7 @@ class CartModel with ChangeNotifier {
           }
         '''),
         variables: { 'cartId': _cart!['id'], 'lineIds': lineItemIds },
+        fetchPolicy: FetchPolicy.networkOnly, // always network to avoid cache miss
       ),
     );
 

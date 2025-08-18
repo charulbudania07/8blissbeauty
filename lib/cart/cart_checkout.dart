@@ -96,7 +96,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
           currencyCode = cartData['cost']['totalAmount']?['currencyCode'] ?? "";
           isLoading = false;
         });
-      }
+      }// for new cart
       return;
     }
 
@@ -216,7 +216,6 @@ class _CheckoutPageState extends State<CheckoutPage> {
     '''),
       variables: {'cartId': cartId},
     ));
-
     if (finalResult.hasException) {
       print(finalResult.exception.toString());
       setState(() => isLoading = false);
@@ -271,7 +270,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-         /*   Padding(
+            Padding(
               padding: const EdgeInsets.all(8.0),
               child: Form(
                 key: _formKey,
@@ -303,7 +302,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 ),
               ),
             ),
-            const SizedBox(height: 16),*/
+            const SizedBox(height: 16),
             const Text(
               "Order Summary",
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),

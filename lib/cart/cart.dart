@@ -1,10 +1,10 @@
-import 'package:blissbeauty/cart/cart_checkout.dart';
 import 'package:blissbeauty/cart/cart_empty.dart';
 import 'package:blissbeauty/cart/cart_line_item.dart';
 import 'package:blissbeauty/product/free_gift.dart';
 import 'package:blissbeauty/provider/cart_model.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class CartPage extends StatefulWidget {
   const CartPage({super.key});
@@ -72,14 +72,19 @@ class _CartPageState extends State<CartPage> {
     super.dispose();
   }
 
+  Future<void> _goToShopifyCheckout(String checkoutUrl) async {
+    if (checkoutUrl != null && await canLaunch(checkoutUrl!)) {
+      await launch(checkoutUrl!);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Checkout URL not available")),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cartModel = context.watch<CartModel>();
-    final subtotal =
-        double.tryParse(
-          cartModel.cart?['cost']?['subtotalAmount']?['amount'] ?? '0.0',
-        ) ??
-        0.0;
 
     if (cartModel.count == 0) {
       return Scaffold(
@@ -87,10 +92,6 @@ class _CartPageState extends State<CartPage> {
         body: const CartEmpty(),
       );
     }
-
-    final List<double> giftThresholds = [50, 100, 150, 250, 350];
-    final bool showGiftButton = giftThresholds.any((amt) => subtotal >= amt);
-
     return Scaffold(
       appBar: AppBar(title: const Text('Cart')),
       body: Column(
@@ -154,9 +155,7 @@ class _CartPageState extends State<CartPage> {
                   onPressed: () async {
                     await Future.delayed(const Duration(milliseconds: 200));
                     if (!mounted) return;
-                    Navigator.of(context).push(
-                      MaterialPageRoute(builder: (context) => CheckoutPage()),
-                    );
+                    _goToShopifyCheckout(cartModel.cart?['checkoutUrl']);
                   },
                   style: ButtonStyle(
                     padding: MaterialStateProperty.all(

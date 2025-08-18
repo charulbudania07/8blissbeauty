@@ -61,6 +61,7 @@ class _ProductRecommandationsState extends State<ProductRecommandations> {
           variables: {
             'productId': widget.productId,
           },
+          fetchPolicy: FetchPolicy.networkOnly, // always network to avoid cache miss
         ),
         builder: (result, {fetchMore, refetch}) {
           if (result.isLoading) {

@@ -150,6 +150,7 @@ class _ProductPageState extends State<ProductPage>
 										}
 									'''),
                   variables: {'id': widget.id},
+                  fetchPolicy: FetchPolicy.networkOnly, // always network to avoid cache miss
                 ),
                 builder: (result, {fetchMore, refetch}) {
                   if (result.isLoading) {

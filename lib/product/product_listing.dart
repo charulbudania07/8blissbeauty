@@ -78,6 +78,7 @@ class _ProductListPageState extends State<ProductListPage> {
           'limit': limit,
           'after': after,
         },
+        fetchPolicy: FetchPolicy.networkOnly, // always network to avoid cache miss
       ),
     );
 
