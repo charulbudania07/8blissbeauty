@@ -40,6 +40,9 @@ class _ProductFormState extends State<ProductForm> {
   @override
   void initState() {
     super.initState();
+    for (MapEntry optionEntry in widget.product['options'].asMap().entries){
+      print(optionEntry.value);
+    }
   }
 
   @override

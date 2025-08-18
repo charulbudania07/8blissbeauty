@@ -1,5 +1,7 @@
+import 'package:blissbeauty/product/product_accordion.dart';
 import 'package:blissbeauty/product/product_form.dart';
 import 'package:blissbeauty/product/product_gallery.dart';
+import 'package:blissbeauty/product/product_recommendations.dart';
 import 'package:blissbeauty/provider/product_selected_variant.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -266,11 +268,11 @@ class _ProductPageState extends State<ProductPage>
                                   ),
                                 ProductForm(product: product),
                                 const SizedBox(height: 12),
-                                // ProductAccordion(product: product),
+                                ProductAccordion(product: product),
                               ],
                             ),
                           ),
-                          // ProductRecommandations(productId: product['id'])
+                          ProductRecommandations(productId: product['id'])
                         ],
                       ),
                     ],

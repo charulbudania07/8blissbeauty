@@ -94,6 +94,8 @@ class CartModel with ChangeNotifier {
       }
     """),
         variables: {'cartId': cartId},
+        fetchPolicy: FetchPolicy.networkOnly,   // 👈 force network to avoid cache miss
+        errorPolicy: ErrorPolicy.all,
       ),
     );
 
@@ -126,6 +128,7 @@ class CartModel with ChangeNotifier {
   }
 
   Future<void> cartLinesAdd(BuildContext context, List<Map> lines) async {
+    print("liens$lines");
     final client = GraphQLProvider.of(context).value;
 
     // Create cart if missing

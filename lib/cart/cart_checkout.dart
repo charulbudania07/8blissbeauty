@@ -1,3 +1,4 @@
+import 'package:blissbeauty/custom_textformfield.dart';
 import 'package:flutter/material.dart';
 import 'package:graphql_flutter/graphql_flutter.dart';
 import 'package:provider/provider.dart';
@@ -18,37 +19,56 @@ class _CheckoutPageState extends State<CheckoutPage> {
   double totalTax = 0.0;
   double total = 0.0;
   String currencyCode='';
+  final _formKey = GlobalKey<FormState>();
+  final _fullNameController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _postalCodeController = TextEditingController();
+  final _address1Controller = TextEditingController();
+  final _addressController = TextEditingController();
+  final _cityController = TextEditingController();
 
   Future<void> _createOrFetchCheckout() async {
     final client = GraphQLProvider.of(context).value;
-    setState(() {
-      isLoading = true;
-    });
+    setState(() => isLoading = true);
 
     final cartModel = context.read<CartModel>();
 
+    // prepare new lines from your local cart model
+    List<Map<String, dynamic>> newLines = [];
+    for (var edge in cartModel.cart?['lines']['edges'] ?? []) {
+      newLines.add({
+        'quantity': edge['node']['quantity'],
+        'merchandiseId': edge['node']['merchandise']['id'],
+      });
+    }
 
-    final mutation = gql(r'''
-      mutation CartCreate($lines: [CartLineInput!]!) {
-        cartCreate(input: { lines: $lines }) {
-          cart {
-            id
-            checkoutUrl
-            cost {
-              subtotalAmount { amount, currencyCode }
-              totalTaxAmount { amount, currencyCode }
-              totalAmount { amount, currencyCode }
-            }
-            lines(first: 10) {
-              edges {
-                node {
-                  id
-                  quantity
-                  merchandise {
-                    ... on ProductVariant {
-                      id
-                      title
-                      priceV2 { amount, currencyCode }
+    String? cartId = cartModel.cart?['id']; // check if Shopify cart exists
+
+    // if NO cart yet → CREATE one
+    if (cartId == null) {
+      final result = await client.mutate(MutationOptions(
+        document: gql(r'''
+        mutation CartCreate($lines: [CartLineInput!]!) {
+          cartCreate(input: { lines: $lines }) {
+            cart {
+              id
+              checkoutUrl
+              cost {
+                subtotalAmount { amount currencyCode }
+                totalTaxAmount { amount currencyCode }
+                totalAmount { amount currencyCode }
+              }
+              lines(first: 20) {
+                edges {
+                  node {
+                    id
+                    quantity
+                    merchandise {
+                      ... on ProductVariant {
+                        id
+                        title
+                        priceV2 { amount currencyCode }
+                      }
                     }
                   }
                 }
@@ -56,40 +76,161 @@ class _CheckoutPageState extends State<CheckoutPage> {
             }
           }
         }
+      '''),
+        variables: {'lines': newLines},
+      ));
+
+      if (result.hasException) {
+        print(result.exception.toString());
+        setState(() => isLoading = false);
+        return;
       }
-    ''');
 
-    // Prepare cart lines
-    List<Map<String, dynamic>> lines = [];
-    for (var edge in cartModel.cart?['lines']['edges'] ?? []) {
-      lines.add({
-        'quantity': edge['node']['quantity'],
-        'merchandiseId': edge['node']['merchandise']['id'],
-      });
-    }
-
-    final result = await client.mutate(MutationOptions(
-      document: mutation,
-      variables: {'lines': lines},
-    ));
-
-    if (result.hasException) {
-      print(result.exception.toString());
-      setState(() {
-        isLoading = false;
-      });
+      final cartData = result.data?['cartCreate']?['cart'];
+      if (cartData != null) {
+        setState(() {
+          checkoutUrl = cartData['checkoutUrl'];
+          subtotal = double.tryParse(cartData['cost']['subtotalAmount']?['amount'] ?? '0') ?? 0.0;
+          totalTax = double.tryParse(cartData['cost']['totalTaxAmount']?['amount'] ?? '0') ?? 0.0;
+          total = double.tryParse(cartData['cost']['totalAmount']?['amount'] ?? '0') ?? 0.0;
+          currencyCode = cartData['cost']['totalAmount']?['currencyCode'] ?? "";
+          isLoading = false;
+        });
+      }
       return;
     }
 
-    final cartData = result.data?['cartCreate']?['cart'];
+    // --- CART EXISTS → we need to check if items should be added or updated ---
+    final existingEdges = cartModel.cart?['lines']['edges'] ?? [];
+    final existingMap = {
+      for (var edge in existingEdges)
+        edge['node']['merchandise']['id']: {
+          'lineId': edge['node']['id'],
+          'quantity': edge['node']['quantity'],
+        }
+    };
+
+    List<Map<String, dynamic>> addLines = [];
+    List<Map<String, dynamic>> updateLines = [];
+
+    for (var line in newLines) {
+      final merchId = line['merchandiseId'];
+      final newQty = line['quantity'];
+      if (existingMap.containsKey(merchId)) {
+        // item already in cart → UPDATE if qty changed
+        if (existingMap[merchId]!['quantity'] != newQty) {
+          updateLines.add({
+            'id': existingMap[merchId]!['lineId'],
+            'quantity': newQty,
+          });
+        }
+      } else {
+        // new item → ADD
+        addLines.add(line);
+      }
+    }
+
+    // --- perform GraphQL mutations ---
+    if (addLines.isNotEmpty) {
+      await client.mutate(MutationOptions(
+        document: gql(r'''
+        mutation CartLinesAdd($cartId: ID!, $lines: [CartLineInput!]!) {
+          cartLinesAdd(cartId: $cartId, lines: $lines) {
+            cart {
+              id
+              checkoutUrl
+              cost {
+                subtotalAmount { amount currencyCode }
+                totalAmount { amount currencyCode }
+              }
+              lines(first: 20) {
+                edges {
+                  node {
+                    id
+                    quantity
+                    merchandise { ... on ProductVariant { id title } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      '''),
+        variables: {'cartId': cartId, 'lines': addLines},
+      ));
+    }
+
+    if (updateLines.isNotEmpty) {
+      await client.mutate(MutationOptions(
+        document: gql(r'''
+        mutation CartLinesUpdate($cartId: ID!, $lines: [CartLineUpdateInput!]!) {
+          cartLinesUpdate(cartId: $cartId, lines: $lines) {
+            cart {
+              id
+              checkoutUrl
+              cost {
+                subtotalAmount { amount currencyCode }
+                totalAmount { amount currencyCode }
+              }
+              lines(first: 20) {
+                edges {
+                  node {
+                    id
+                    quantity
+                    merchandise { ... on ProductVariant { id title } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      '''),
+        variables: {'cartId': cartId, 'lines': updateLines},
+      ));
+    }
+
+    // fetch final cart
+    final finalResult = await client.query(QueryOptions(
+      fetchPolicy: FetchPolicy.networkOnly,
+      document: gql(r'''
+      query GetCart($cartId: ID!) {
+        cart(id: $cartId) {
+          id
+          checkoutUrl
+          cost {
+            subtotalAmount { amount currencyCode }
+            totalTaxAmount { amount currencyCode }
+            totalAmount { amount currencyCode }
+          }
+          lines(first: 20) {
+            edges {
+              node {
+                id
+                quantity
+                merchandise { ... on ProductVariant { id title } }
+              }
+            }
+          }
+        }
+      }
+    '''),
+      variables: {'cartId': cartId},
+    ));
+
+    if (finalResult.hasException) {
+      print(finalResult.exception.toString());
+      setState(() => isLoading = false);
+      return;
+    }
+
+    final cartData = finalResult.data?['cart'];
     if (cartData != null) {
       setState(() {
-        print(cartData);
         checkoutUrl = cartData['checkoutUrl'];
-         subtotal = double.tryParse(cartData['cost']['subtotalAmount']?['amount'] ?? '0') ?? 0.0;
-         totalTax = double.tryParse(cartData['cost']['totalTaxAmount']?['amount'] ?? '0') ?? 0.0;
-         total = double.tryParse(cartData['cost']['totalAmount']?['amount'] ?? '0') ?? 0.0;
-         currencyCode = cartData['cost']['totalAmount']?['currencyCode'] ?? '0' ?? "";
+        subtotal = double.tryParse(cartData['cost']['subtotalAmount']?['amount'] ?? '0') ?? 0.0;
+        totalTax = double.tryParse(cartData['cost']['totalTaxAmount']?['amount'] ?? '0') ?? 0.0;
+        total = double.tryParse(cartData['cost']['totalAmount']?['amount'] ?? '0') ?? 0.0;
+        currencyCode = cartData['cost']['totalAmount']?['currencyCode'] ?? "";
         isLoading = false;
       });
     }
@@ -130,6 +271,39 @@ class _CheckoutPageState extends State<CheckoutPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+         /*   Padding(
+              padding: const EdgeInsets.all(8.0),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Contact',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                    ),
+                    SizedBox(height: 8),
+                    CustomTextFormField(hint: "Enter your Email or Phone Number", controller: _emailController),
+                    SizedBox(height: 8),
+                    Text(
+                      'Delivery',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                    ),
+                    SizedBox(height: 8),
+                    CustomTextFormField(hint: "Full Name", controller: _fullNameController),
+                    SizedBox(height: 8),
+                    CustomTextFormField(hint: "Postal Code", controller: _postalCodeController),
+                    SizedBox(height: 8),
+                    CustomTextFormField(hint: "City", controller: _cityController),
+                    SizedBox(height: 8),
+                    CustomTextFormField(hint: "Address", controller: _addressController),
+                    SizedBox(height: 8),
+                    CustomTextFormField(hint: "Apartment,Suite, etc.", controller: _address1Controller),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),*/
             const Text(
               "Order Summary",
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
@@ -137,7 +311,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
             const SizedBox(height: 8),
             for (var edge in lines)
               ListTile(
-                onTap: (){
+                onTap: () {
                   print(edge['node']['cost']['amountPerQuantity']['currencyCode']);
                 },
                 leading: edge['node']['merchandise']['image'] != null
@@ -151,9 +325,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 title: Text(edge['node']['merchandise']['product']['title']),
                 subtitle: Text("Quantity: ${edge['node']['quantity']}"),
                 trailing: Text(
-                    "${edge['node']['cost']['amountPerQuantity']['currencyCode']} ${((edge['node']['quantity'] ?? 0) *
-                        (double.tryParse(edge['node']['cost']['amountPerQuantity']['amount']?.toString() ?? '0') ?? 0)
-                    ).toStringAsFixed(2)}",
+                  "${edge['node']['cost']['amountPerQuantity']['currencyCode']} ${((edge['node']['quantity'] ?? 0) * (double.tryParse(edge['node']['cost']['amountPerQuantity']['amount']?.toString() ?? '0') ?? 0)).toStringAsFixed(2)}",
                 ),
               ),
             const Divider(),
